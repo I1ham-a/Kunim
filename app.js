@@ -20,12 +20,12 @@ let calDay = today();
 let query = '';
 
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.tasks) { s.dead = s.dead || {}; s.habits = s.habits || []; s.focus = s.focus || []; s.countdowns = s.countdowns || []; s.templates = s.templates || []; return s; } } catch (e) {}
-  return { dead: {}, habits: [], focus: [], countdowns: [], templates: [], lists: [{ id: 'inbox', name: 'Входящие', color: COLORS[0] }, { id: uid(), name: 'Работа', color: COLORS[2] }, { id: uid(), name: 'Личное', color: COLORS[3] }], tasks: [] };
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.tasks) { s.dead = s.dead || {}; s.habits = s.habits || []; s.focus = s.focus || []; s.countdowns = s.countdowns || []; s.templates = s.templates || []; s.trash = s.trash || []; s.filters = s.filters || []; return s; } } catch (e) {}
+  return { dead: {}, habits: [], focus: [], countdowns: [], templates: [], trash: [], filters: [], lists: [{ id: 'inbox', name: 'Входящие', color: COLORS[0] }, { id: uid(), name: 'Работа', color: COLORS[2] }, { id: uid(), name: 'Личное', color: COLORS[3] }], tasks: [] };
 }
 const snap = {};
 function stamp() {
-  for (const it of [...state.lists, ...state.tasks, ...state.habits, ...state.focus, ...state.countdowns, ...state.templates]) {
+  for (const it of [...state.lists, ...state.tasks, ...state.habits, ...state.focus, ...state.countdowns, ...state.templates, ...state.trash, ...state.filters]) {
     const j = JSON.stringify({ ...it, updated: 0 });
     if (snap[it.id] !== j) { if (snap[it.id] !== undefined || !it.updated) it.updated = Date.now(); snap[it.id] = j; }
   }
@@ -61,6 +61,7 @@ function visible() {
   }
   if (view.startsWith('list:')) return r.filter(x => x.listId === view.slice(5));
   if (view.startsWith('tag:')) return r.filter(x => (x.tags || []).includes(view.slice(4)));
+  if (view.startsWith('filter:')) { const f = state.filters.find(f => f.id === view.slice(7)); return f ? r.filter(x => fMatch(f, x)) : []; }
   return r;
 }
 const prioKey = p => p ? p : 9;
@@ -81,6 +82,7 @@ function renderSide() {
     ['countdown', '⏳', 'Отсчёт', ''],
     ['habits', '🔥', 'Привычки', state.habits.filter(h => !(h.checks || {})[t]).length || ''],
     ['done', '✅', 'Выполнено', ''],
+    ['trash', '🗑', 'Корзина', state.trash.length || ''],
     ['stats', '📊', 'Статистика', ''],
     ['settings', '⚙️', 'Настройки', '']
   ];
@@ -91,14 +93,16 @@ function renderSide() {
   const tagCount = {};
   for (const x of open) for (const tg of x.tags || []) tagCount[tg] = (tagCount[tg] || 0) + 1;
   const tagNames = Object.keys(tagCount).sort();
+  $('#filters').innerHTML = `<div class="side-head"><span>Фильтры</span><button data-view="filters" title="Настроить фильтры">+</button></div>` + state.filters.map(f => `<button class="nav ${view === 'filter:' + f.id ? 'active' : ''}" data-view="filter:${f.id}"><span class="hash">⚲</span><span data-nt>${esc(f.name)}</span><span class="cnt">${state.tasks.filter(x => fMatch(f, x)).length || ''}</span></button>`).join('');
   $('#tags').innerHTML = tagNames.length ? `<div class="side-head"><span>Теги</span></div>` + tagNames.map(tg => `<button class="nav ${view === 'tag:' + tg ? 'active' : ''}" data-view="tag:${esc(tg)}"><span class="hash">#</span>${esc(tg)}<span class="cnt">${tagCount[tg]}</span></button>`).join('') : '';
   $('#lists').innerHTML = state.lists.map(l => `<button class="nav ${view === 'list:' + l.id ? 'active' : ''}" data-view="list:${l.id}" data-lid="${l.id}"><span class="dot" style="background:${l.color}"></span>${esc(l.name)}<span class="cnt">${open.filter(x => x.listId === l.id).length || ''}</span></button>`).join('');
 }
 
 function titleText() {
   if (query) return `Поиск: ${query}`;
-  const m = { countdown: 'Обратный отсчёт', stats: 'Статистика', settings: 'Настройки', matrix: 'Матрица', focus: 'Помодоро', habits: 'Привычки', today: 'Сегодня', tomorrow: 'Завтра', week: 'Ближайшие 7 дней', all: 'Все задачи', calendar: 'Календарь', done: 'Выполнено' };
+  const m = { trash: 'Корзина', filters: 'Фильтры', countdown: 'Обратный отсчёт', stats: 'Статистика', settings: 'Настройки', matrix: 'Матрица', focus: 'Помодоро', habits: 'Привычки', today: 'Сегодня', tomorrow: 'Завтра', week: 'Ближайшие 7 дней', all: 'Все задачи', calendar: 'Календарь', done: 'Выполнено' };
   if (view.startsWith('tag:')) return '#' + view.slice(4);
+  if (view.startsWith('filter:')) return (state.filters.find(f => f.id === view.slice(7)) || {}).name || 'Фильтр';
   return m[view] || list(view.slice(5)).name;
 }
 
@@ -123,7 +127,7 @@ function renderTasks() {
   }
   const items = visible().sort(cmp);
   let html = '';
-  if (view === 'today' || view === 'week' || view === 'tomorrow' || query || view === 'all' || (view === 'calendar' && calMode === 'list')) {
+  if (view === 'today' || view === 'week' || view === 'tomorrow' || query || view === 'all' || view.startsWith('filter:') || (view === 'calendar' && calMode === 'list')) {
     const groups = new Map();
     for (const x of items) {
       const t = today();
@@ -143,9 +147,11 @@ function renderTasks() {
       const total = items.length + doneToday.length;
       const cand = state.tasks.filter(x => !x.done && (!x.date || (x.date > t && x.date <= ymd(addDays(new Date(), 7))))).sort(cmp);
       const planBox = planOpen ? `<div class="plan"><h3>Что сделать сегодня? <button class="link" id="planDay">Готово</button></h3>${cand.length ? cand.map(x => `<div class="plan-row"><span class="t">${esc(x.title)}</span><span class="meta">${x.date ? dateLabel(x.date) : 'без даты'}</span><button class="btn sm" data-totoday="${x.id}">+ Сегодня</button></div>`).join('') : '<p class="hint">Нет задач на потом — всё уже распланировано 👍</p>'}</div>` : '';
+      const left = items.filter(x => !x.done && x.date && x.date <= t);
+      const evening = new Date().getHours() >= 18 && left.length ? `<div class="eve">🌙 Вечер. Осталось задач: <b>${left.length}</b> <button class="btn sm" id="moveTomorrow">Перенести на завтра</button></div>` : '';
       const next = state.countdowns.filter(c => daysUntil(c.date) >= 0).sort((a, b) => a.date.localeCompare(b.date))[0];
-      const banner = next ? `<div class="cd-banner">⏳ ${esc(next.name)}: <b>${daysUntil(next.date) === 0 ? 'сегодня! 🎉' : 'через ' + daysUntil(next.date) + ' ' + plural(daysUntil(next.date), 'день', 'дня', 'дней')}</b></div>` : '';
-      html = banner + `<div class="plan-bar">${!tplOpen ? '<button class="link" id="tplToggle">📋 Шаблоны</button>' : ''}${(cand.length || planOpen) && !planOpen ? `<button class="link" id="planDay">🗓 Спланировать день (${cand.length})</button>` : ''}</div>` + (tplOpen ? renderTemplates() : '') + planBox + html;
+      const banner = next ? `<div class="cd-banner">⏳ <span data-nt>${esc(next.name)}</span>: <b>${daysUntil(next.date) === 0 ? 'сегодня! 🎉' : 'через ' + daysUntil(next.date) + ' ' + plural(daysUntil(next.date), 'день', 'дня', 'дней')}</b></div>` : '';
+      html = evening + banner + `<div class="plan-bar">${!tplOpen ? '<button class="link" id="tplToggle">📋 Шаблоны</button>' : ''}${(cand.length || planOpen) && !planOpen ? `<button class="link" id="planDay">🗓 Спланировать день (${cand.length})</button>` : ''}</div>` + (tplOpen ? renderTemplates() : '') + planBox + html;
       if (total) html = `<div class="prog"><div><b>${doneToday.length} из ${total}</b> выполнено сегодня${doneToday.length === total ? ' 🎉' : ''}</div><span><i style="width:${doneToday.length / total * 100}%"></i></span></div>` + html;
       if (doneToday.length) html += `<div class="group"><h3 class="fold" id="foldDone">${showDone ? '▾' : '▸'} Выполнено (${doneToday.length})</h3>${showDone ? doneToday.map(taskRow).join('') : ''}</div>`;
       if (!items.length && doneToday.length) { $('#tasks').innerHTML = html.replace('<div class="group">', '<div class="empty" style="padding:30px 0">Всё сделано! 🎉</div><div class="group">'); return; }
@@ -331,9 +337,9 @@ function parseQuick(text) {
   title = title.replace(/(^|\s)!([1-3])(?=\s|$)/, (m, sp, p) => { prio = +p; return sp; });
   // time: "в 15:00", "в 7.30" or "15:00" (a bare "3.12" is a date, not a time)
   const tm = (m, sp, h, mi) => { if (+h < 24 && +mi < 60) { time = `${pad(h)}:${mi}`; return sp; } return m; };
-  title = title.replace(/(^|\s)в\s+(\d{1,2})[:.](\d{2})(?=\s|$)/i, tm);
+  title = title.replace(/(^|\s)(?:в|at|сағат)\s+(\d{1,2})[:.](\d{2})(?=\s|$)/i, tm);
   if (!time) title = title.replace(/(^|\s)(\d{1,2}):(\d{2})(?=\s|$)/, tm);
-  const rel = [[/(^|\s)послезавтра(?=\s|$)/i, 2], [/(^|\s)завтра(?=\s|$)/i, 1], [/(^|\s)сегодня(?=\s|$)/i, 0]];
+  const rel = [[/(^|\s)(?:послезавтра|бүрсігүні|day after tomorrow)(?=\s|$)/i, 2], [/(^|\s)(?:завтра|ертең|tomorrow)(?=\s|$)/i, 1], [/(^|\s)(?:сегодня|бүгін|today)(?=\s|$)/i, 0]];
   for (const [re, n] of rel) if (re.test(title)) { date = ymd(addDays(new Date(), n)); title = title.replace(re, '$1'); break; }
   if (!date) {
     const dm = title.match(/(^|\s)(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?=\s|$)/);
@@ -352,7 +358,7 @@ function parseQuick(text) {
   }
   title = title.replace(/\s+/g, ' ').trim();
   let repeat = '';
-  for (const [re, v] of [[/(^|\s)каждый\s+день(?=\s|$)/i, 'daily'], [/(^|\s)по\s+будням(?=\s|$)/i, 'weekdays'], [/(^|\s)каждую\s+неделю(?=\s|$)/i, 'weekly'], [/(^|\s)каждый\s+месяц(?=\s|$)/i, 'monthly'], [/(^|\s)каждый\s+год(?=\s|$)/i, 'yearly']])
+  for (const [re, v] of [[/(^|\s)(?:каждый\s+день|күн\s+сайын|every\s+day|daily)(?=\s|$)/i, 'daily'], [/(^|\s)(?:апта\s+сайын|every\s+week|weekly)(?=\s|$)/i, 'weekly'], [/(^|\s)по\s+будням(?=\s|$)/i, 'weekdays'], [/(^|\s)каждую\s+неделю(?=\s|$)/i, 'weekly'], [/(^|\s)каждый\s+месяц(?=\s|$)/i, 'monthly'], [/(^|\s)каждый\s+год(?=\s|$)/i, 'yearly']])
     if (re.test(title)) { repeat = v; title = title.replace(re, '$1').replace(/\s+/g, ' ').trim(); break; }
   return { title, date, time, prio, listId, tags, repeat };
 }
@@ -384,7 +390,7 @@ document.addEventListener('click', e => {
   const chk = t.closest('[data-chk]');
   if (chk) { toggle(chk.dataset.chk); return; }
   const row = t.closest('.task');
-  if (row) { selId = row.dataset.id; return render(); }
+  if (row && row.dataset.id) { selId = row.dataset.id; return render(); }
   const day = t.closest('[data-day]');
   if (day) { calDay = day.dataset.day; return render(); }
   const cal = t.closest('[data-cal]');
@@ -401,7 +407,7 @@ document.addEventListener('click', e => {
   if (t.id === 'dDel') removeTask(x.id);
   if (t.dataset.rem !== undefined) { const v = t.dataset.rem, cur = getReminds(x); x.reminds = cur.includes(v) ? cur.filter(r => r !== v) : [...cur, v].sort((a, b) => a - b); x.remind = ''; touch(); if (x.reminds.length) askNotify(); }
   if (t.dataset.wdt !== undefined) { const d = +t.dataset.wdt; let days = (x.repeat || '').startsWith('wd:') ? x.repeat.slice(3).split(',').filter(Boolean).map(Number) : []; if (days.includes(d) && days.length === 1) return toast('Нужен хотя бы один день'); days = days.includes(d) ? days.filter(v => v !== d) : [...days, d]; x.repeat = 'wd:' + days.join(','); touch(); }
-  if (t.id === 'dFocus') { pomo.taskId = x.id; pomo.phase = 'work'; pomo.left = pomo.work * 60; pomo.endsAt = Date.now() + pomo.left * 1000; pomo.running = true; askNotify(); pomoSave(); selId = null; view = 'focus'; render(); pomoTick(); return; }
+  if (t.id === 'dFocus') { pomo.taskId = x.id; pomo.phase = 'work'; pomo.left = pomo.work * 60; pomo.endsAt = Date.now() + pomo.left * 1000; pomo.running = true; askNotify(); pomoSave(); syncSound(); selId = null; view = 'focus'; render(); pomoTick(); return; }
   if (t.dataset.qd !== undefined) { x.date = t.dataset.qd === 'none' ? null : ymd(addDays(new Date(), +t.dataset.qd)); touch(); }
   if (t.dataset.p !== undefined) { x.prio = +t.dataset.p; touch(); }
   if (t.dataset.sx) { x.subs = x.subs.filter(s => s.id !== t.dataset.sx); touch(); }
@@ -415,7 +421,7 @@ document.addEventListener('contextmenu', e => {
   const l = list(b.dataset.lid);
   const n = prompt('Переименовать список (пусто — удалить)', l.name);
   if (n === null) return;
-  if (!n.trim()) { if (confirm(`Удалить список «${l.name}» и его задачи?`)) { state.tasks.filter(t => t.listId === l.id).forEach(t => state.dead[t.id] = Date.now()); state.dead[l.id] = Date.now(); state.tasks = state.tasks.filter(t => t.listId !== l.id); state.lists = state.lists.filter(x => x !== l); if (view === 'list:' + l.id) view = 'today'; selId = null; touch(); } }
+  if (!n.trim()) { if (confirm(`Удалить список «${l.name}» и его задачи?`)) { state.tasks.filter(t => t.listId === l.id).forEach(t => { state.dead[t.id] = Date.now(); toTrash(t); }); state.dead[l.id] = Date.now(); state.tasks = state.tasks.filter(t => t.listId !== l.id); state.lists = state.lists.filter(x => x !== l); if (view === 'list:' + l.id) view = 'today'; selId = null; touch(); } }
   else { l.name = n.trim(); touch(); }
 });
 // long-press for touch: rename/delete list
@@ -477,9 +483,20 @@ function toggle(id) {
 function removeTask(id) {
   const x = task(id); if (!x) return;
   state.dead[x.id] = Date.now(); state.tasks = state.tasks.filter(y => y.id !== x.id);
+  toTrash(x);
   if (selId === x.id) selId = null;
   touch();
-  undoToast(`🗑 «${x.title}» удалено`, () => { x.updated = Date.now() + 1; state.tasks.push(x); touch(); });
+  undoToast(`🗑 «${x.title}» удалено`, () => restoreTask('t-' + x.id));
+}
+function toTrash(x) { state.trash = state.trash.filter(t => t.id !== 't-' + x.id); state.trash.push({ id: 't-' + x.id, task: { ...x }, deletedAt: Date.now() }); }
+function restoreTask(tid) {
+  const it = state.trash.find(t => t.id === tid); if (!it) return;
+  const x = { ...it.task, updated: Date.now() + 1 };
+  if (!state.lists.some(l => l.id === x.listId)) x.listId = 'inbox';
+  state.tasks = state.tasks.filter(t => t.id !== x.id); state.tasks.push(x);
+  state.dead[tid] = Date.now(); state.trash = state.trash.filter(t => t.id !== tid);
+  const u = document.getElementById('undo'); if (u) u.className = '';
+  touch();
 }
 let undoT = null;
 function undoToast(msg, fn) {
@@ -554,7 +571,7 @@ function mergeInto(remote) {
   };
   const lists = merge(state.lists, remote.lists || []);
   if (!lists.some(l => l.id === 'inbox')) lists.unshift({ id: 'inbox', name: 'Входящие', color: COLORS[0], updated: 1 });
-  state = { dead, lists, tasks: merge(state.tasks, remote.tasks || []), habits: merge(state.habits, remote.habits || []), focus: merge(state.focus, remote.focus || []), countdowns: merge(state.countdowns, remote.countdowns || []), templates: merge(state.templates, remote.templates || []) };
+  state = { dead, lists, tasks: merge(state.tasks, remote.tasks || []), habits: merge(state.habits, remote.habits || []), focus: merge(state.focus, remote.focus || []), countdowns: merge(state.countdowns, remote.countdowns || []), templates: merge(state.templates, remote.templates || []), trash: merge(state.trash, remote.trash || []), filters: merge(state.filters, remote.filters || []) };
   if (view.startsWith('list:') && !state.lists.some(l => 'list:' + l.id === view)) view = 'today';
   if (selId && !task(selId)) selId = null;
 }
@@ -622,9 +639,19 @@ function computeReminders() {
       const at = d.getTime(); if (at > now - 10 * 60000) out.push({ id: 'h-' + h.id + '-' + ymd(d), t: '🔥 ' + h.name, b: 'Не забудьте отметить привычку', at });
     }
   }
+  const dg = digestCfg();
+  for (let i = 0; i < 2; i++) {
+    const day = ymd(addDays(new Date(), i)), dayTasks = state.tasks.filter(x => x.date === day || (!x.done && x.date && x.date < day && i === 0));
+    const open = dayTasks.filter(x => !x.done).sort(cmp);
+    if (dg.m) { const [h, m] = dg.m.split(':').map(Number), d = parse(day); d.setHours(h, m, 0, 0); const at = d.getTime();
+      if (at > now - 10 * 60000) out.push({ id: 'dg-m-' + day, t: '☀️ ' + (open.length ? `Сегодня задач: ${open.length}` : 'На сегодня задач нет'), b: open.length ? open.slice(0, 4).map(x => (x.time ? x.time + ' ' : '• ') + x.title).join('\n') : 'Хорошего дня! Можно спланировать день в Күнім.', at }); }
+    if (dg.e && i === 0) { const [h, m] = dg.e.split(':').map(Number), d = parse(day); d.setHours(h, m, 0, 0); const at = d.getTime(), dn = dayTasks.filter(x => x.done).length, tot = dayTasks.length;
+      if (at > now - 10 * 60000 && tot) out.push({ id: 'dg-e-' + day, t: '🌙 ' + `Итоги дня: сделано ${dn} из ${tot}`, b: open.length ? 'Осталось: ' + open.slice(0, 3).map(x => x.title).join(', ') + '. Откройте Күнім, чтобы перенести на завтра.' : 'Всё сделано — отличный день! 🎉', at }); }
+  }
   if (testRem) out.push(testRem);
-  return out;
+  return out.map(r => ({ ...r, t: tr(r.t), b: tr(r.b) }));
 }
+const digestCfg = () => { try { return Object.assign({ m: '', e: '' }, JSON.parse(localStorage.getItem('kunim.digest')) || {}); } catch (e) { return { m: '', e: '' }; } };
 const pushOn = () => { try { return localStorage.getItem('kunim.push') === '1'; } catch (e) { return false; } };
 const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
 async function sbRpc(fn, body) {
@@ -708,7 +735,9 @@ function renderSyncSettings() {
         <button class="btn" id="sCopy">📋 Код для другого устройства</button>
         <button class="btn danger" id="sOff">Отключить</button></div>
       <h3 class="sh">Уведомления (даже когда приложение закрыто)</h3>
-      ${pushOn() ? `<p class="hint">🔔 Включены на этом устройстве.</p><div class="p-btns" style="justify-content:flex-start"><button class="btn" id="pTest">Проверить</button><button class="btn danger" id="pOff">Выключить</button></div>`
+      ${pushOn() ? `<p class="hint">🔔 Включены на этом устройстве.</p><div class="p-btns" style="justify-content:flex-start"><button class="btn" id="pTest">Проверить</button><button class="btn danger" id="pOff">Выключить</button></div>
+        <div class="dg"><label><input type="checkbox" id="dgM" ${digestCfg().m ? 'checked' : ''}> ☀️ Утренний обзор дня</label><input type="time" id="dgMt" value="${digestCfg().m || '08:00'}"></div>
+        <div class="dg"><label><input type="checkbox" id="dgE" ${digestCfg().e ? 'checked' : ''}> 🌙 Вечерние итоги</label><input type="time" id="dgEt" value="${digestCfg().e || '21:00'}"></div>`
         : `<div class="p-btns" style="justify-content:flex-start"><button class="btn primary" id="pOn">🔔 Включить уведомления</button></div><p class="hint">На айфоне работает, только если Күнім открыт с иконки на экране «Домой» (iOS 16.4+).</p>`}
       <p class="hint">Чтобы подключить телефон или ноутбук: нажмите «Код для другого устройства», отправьте его себе (например в Telegram «Избранное») и на другом устройстве нажмите «Вставить код подключения».</p>`
     : `<div class="p-btns" style="justify-content:flex-start"><button class="btn primary" id="sStart">☁ Включить синхронизацию</button><button class="btn" id="sPaste">📥 Вставить код подключения</button></div>
@@ -919,7 +948,7 @@ document.addEventListener('click', e => {
 
 
 // ---------- premium: matrix, pomodoro, habits ----------
-const EXTRA = ['matrix', 'focus', 'habits', 'stats', 'settings', 'countdown'];
+const EXTRA = ['matrix', 'focus', 'habits', 'stats', 'settings', 'countdown', 'trash', 'filters'];
 const QUADS = [[1, 'Срочно и важно', '#e5484d'], [2, 'Важно, не срочно', '#f5a524'], [3, 'Срочно, не важно', '#4772fa'], [0, 'Не срочно и не важно', '#30a46c']];
 function addToQuad(text, prio) {
   const p = parseQuick(text); if (!p.title) return;
@@ -950,6 +979,35 @@ function alarm(title, body) {
     navigator.serviceWorker?.getRegistration().then(r => r ? r.showNotification(title, { body, icon: 'icon.svg' }) : new Notification(title, { body })).catch(() => {});
   }
 }
+// ---- background sounds for focus (generated, no files) ----
+const SOUNDS = [['', 'Без звука'], ['rain', '🌧 Дождь'], ['ocean', '🌊 Океан'], ['brown', '🌫 Мягкий шум'], ['white', '📻 Белый шум']];
+let actx = null, snd = null;
+function stopSound() { if (snd) { try { snd.src.stop(); snd.lfo && snd.lfo.stop(); } catch (e) {} snd = null; } }
+function syncSound(preview) {
+  stopSound();
+  const kind = pomo.sound || '';
+  if (!kind || !(pomo.running || preview) || pomo.phase !== 'work' && !preview) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume();
+    const sr = actx.sampleRate, len = sr * 6, buf = actx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    let last = 0, b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      if (kind === 'white') d[i] = w * 0.25;
+      else if (kind === 'rain') { b0 = 0.99765 * b0 + w * 0.099; b1 = 0.963 * b1 + w * 0.2965; b2 = 0.57 * b2 + w * 1.0527; d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.06 + (Math.random() < 0.0004 ? (Math.random() - 0.5) * 0.6 : 0); }
+      else { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2; }
+    }
+    const src = actx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const gain = actx.createGain(); gain.gain.value = kind === 'white' ? 0.35 : 0.8;
+    let lfo = null;
+    if (kind === 'ocean') { lfo = actx.createOscillator(); lfo.frequency.value = 0.09; const lg = actx.createGain(); lg.gain.value = 0.45; lfo.connect(lg).connect(gain.gain); lfo.start(); }
+    let node = src;
+    if (kind === 'rain') { const hp = actx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 400; node.connect(hp); node = hp; }
+    node.connect(gain).connect(actx.destination); src.start();
+    snd = { src, lfo };
+    if (preview && !pomo.running) setTimeout(() => { if (!pomo.running) stopSound(); }, 2500);
+  } catch (e) {}
+}
 function pomoFinish() {
   if (pomo.phase === 'work') {
     const mins = pomo.work;
@@ -957,14 +1015,14 @@ function pomoFinish() {
     pomo.count++; pomo.phase = pomo.count % 4 === 0 ? 'long' : 'short';
     alarm('Помидор готов!', 'Время отдохнуть');
   } else { pomo.phase = 'work'; alarm('Перерыв окончен', 'Пора за работу'); }
-  pomo.running = false; pomo.left = phaseMin(pomo.phase) * 60;
+  pomo.running = false; pomo.left = phaseMin(pomo.phase) * 60; stopSound();
   pomoSave(); save(); render();
 }
 function pomoTick() {
   if (pomo.running && Date.now() >= pomo.endsAt) return pomoFinish();
   const el = $('#pTime');
   if (el) { const l = pomoLeft(), tot = phaseMin(pomo.phase) * 60; el.textContent = fmtSec(l); const ring = $('#pRing'); if (ring) ring.style.strokeDashoffset = (1 - l / tot) * 691; }
-  document.title = pomo.running ? `${fmtSec(pomoLeft())} · ${PHASE[pomo.phase]}` : 'Күнім — планировщик дня';
+  document.title = pomo.running ? `${fmtSec(pomoLeft())} · ${tr(PHASE[pomo.phase])}` : tr('Күнім — планировщик дня');
 }
 setInterval(pomoTick, 1000);
 function renderFocus() {
@@ -974,11 +1032,15 @@ function renderFocus() {
   const days = [...Array(7)].map((_, i) => ymd(addDays(new Date(), i - 6)));
   const mx = Math.max(25, ...days.map(dayMins));
   const todayF = state.focus.filter(f => ymd(new Date(f.start)) === t).sort((a, b) => b.start - a.start);
+  const agg = {};
+  for (const f of state.focus.filter(f => ymd(new Date(f.start)) >= days[0])) { const k = task(f.taskId)?.title || 'Без задачи'; agg[k] = (agg[k] || 0) + f.mins; }
+  const byTask = Object.entries(agg).sort((a, b) => b[1] - a[1]).slice(0, 6);
   return `<div class="pomo ${pomo.phase}">
     <div class="p-phase">${['work', 'short', 'long'].map(p => `<button data-ph="${p}" class="${pomo.phase === p ? 'on' : ''}">${PHASE[p]}</button>`).join('')}</div>
     <div class="p-clock"><svg viewBox="0 0 240 240"><circle cx="120" cy="120" r="110" class="p-bg"/><circle id="pRing" cx="120" cy="120" r="110" class="p-fg" style="stroke-dashoffset:${(1 - l / tot) * 691}"/></svg><div id="pTime">${fmtSec(l)}</div></div>
     <div class="p-btns"><button class="btn primary" data-pomo="toggle">${pomo.running ? '⏸ Пауза' : '▶ Старт'}</button><button class="btn" data-pomo="reset">↺ Сброс</button><button class="btn" data-pomo="skip">⏭ Пропустить</button></div>
     <div class="p-row"><label>Задача</label><select id="pTask"><option value="">— без задачи —</option>${opts.map(x => `<option value="${x.id}" ${x.id === pomo.taskId ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
+    <label>Звук</label><select id="pSound">${SOUNDS.map(([v, n]) => `<option value="${v}" ${(pomo.sound || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <label>Длина</label><select id="pLen">${[15, 25, 30, 45, 50, 60].map(m => `<option ${m === pomo.work ? 'selected' : ''}>${m}</option>`).join('')}</select> мин</div>
   </div>
   <div class="stats">
@@ -987,6 +1049,7 @@ function renderFocus() {
     <div class="st"><b>${days.reduce((a, d) => a + dayMins(d), 0)}</b><span>минут за 7 дней</span></div>
   </div>
   <div class="bars">${days.map(d => `<div class="bar"><i style="height:${dayMins(d) / mx * 100}%"></i><small>${WD[parse(d).getDay()]}</small><em>${dayMins(d) || ''}</em></div>`).join('')}</div>
+  ${byTask.length ? `<h3 class="sh">На что ушло время (7 дней)</h3><div class="lists-st">${byTask.map(([name, mins]) => `<div class="ls"><span class="ln" data-nt>${esc(name)}</span><span class="lp"><i style="width:${mins / byTask[0][1] * 100}%;background:var(--danger)"></i></span><span class="lc">${mins} мин</span></div>`).join('')}</div>` : ''}
   ${todayF.length ? `<div class="group"><h3>Сегодня</h3>${todayF.map(f => `<div class="task"><span>🍅</span><span class="t">${esc(task(f.taskId)?.title || 'Фокус')}</span><span class="meta">${new Date(f.start).toTimeString().slice(0, 5)} · ${f.mins} мин</span></div>`).join('')}</div>` : ''}`;
 }
 document.addEventListener('click', e => {
@@ -997,22 +1060,39 @@ document.addEventListener('click', e => {
   if (a === 'toggle') {
     if (pomo.running) { pomo.left = pomoLeft(); pomo.running = false; }
     else { askNotify(); pomo.endsAt = Date.now() + pomo.left * 1000; pomo.running = true; }
+    syncSound();
   }
-  if (a === 'reset') { pomo.running = false; pomo.left = phaseMin(pomo.phase) * 60; }
-  if (a === 'skip') { pomo.running = false; pomo.phase = pomo.phase === 'work' ? 'short' : 'work'; pomo.left = phaseMin(pomo.phase) * 60; }
+  if (a === 'reset') { pomo.running = false; pomo.left = phaseMin(pomo.phase) * 60; syncSound(); }
+  if (a === 'skip') { stopSound(); pomo.running = false; pomo.phase = pomo.phase === 'work' ? 'short' : 'work'; pomo.left = phaseMin(pomo.phase) * 60; }
   pomoSave(); render(); pomoTick();
 });
 document.addEventListener('change', e => {
+  if (['dgM', 'dgMt', 'dgE', 'dgEt'].includes(e.target.id)) {
+    const c = { m: $('#dgM').checked ? ($('#dgMt').value || '08:00') : '', e: $('#dgE').checked ? ($('#dgEt').value || '21:00') : '' };
+    localStorage.setItem('kunim.digest', JSON.stringify(c)); sync(); toast('✓ Сохранено');
+  }
   if (e.target.id === 'pTask') { pomo.taskId = e.target.value; pomoSave(); }
+  if (e.target.id === 'pSound') { pomo.sound = e.target.value; pomoSave(); syncSound(true); }
   if (e.target.id === 'pLen') { pomo.work = +e.target.value; if (!pomo.running && pomo.phase === 'work') pomo.left = pomo.work * 60; pomoSave(); render(); }
 });
 
 // Habits
+const weekStart = d => addDays(d, -((d.getDay() + 6) % 7));
+function weekCount(h, d) { const s = weekStart(d), c = h.checks || {}; let n = 0; for (let i = 0; i < 7; i++) if (c[ymd(addDays(s, i))]) n++; return n; }
+function weekStreak(h) { const g = h.goal || 7; let d = new Date(), n = 0; if (weekCount(h, d) < g) d = addDays(d, -7); while (weekCount(h, d) >= g) { n++; d = addDays(d, -7); } return n; }
+let hbOpen = new Set();
 function streak(h) {
   const c = h.checks || {}; let d = new Date(), n = 0;
   if (!c[ymd(d)]) d = addDays(d, -1);
   while (c[ymd(d)]) { n++; d = addDays(d, -1); }
   return n;
+}
+function heatmap(h) {
+  const start = addDays(weekStart(new Date()), -7 * 11), c = h.checks || {}, t = today();
+  let cells = '';
+  for (let i = 0; i < 84; i++) { const d = ymd(addDays(start, i)); cells += `<button class="hm ${c[d] ? 'on' : ''} ${d > t ? 'fut' : ''} ${d === t ? 'now' : ''}" ${d <= t ? `data-hb="${h.id}" data-d="${d}"` : 'disabled'} title="${d}"></button>`; }
+  const months = [...new Set([0, 4, 8].map(w => MONTHS[addDays(start, w * 7).getMonth()].slice(0, 3)))].join(' · ');
+  return `<div class="hm-wrap"><div class="hm-days">${['Пн', '', 'Ср', '', 'Пт', '', 'Вс'].map(x => `<span>${x}</span>`).join('')}</div><div class="hm-grid">${cells}</div></div><div class="hint" style="margin:6px 0 0">12 недель: ${months} — нажмите на клетку, чтобы отметить прошедший день</div>`;
 }
 function renderHabits() {
   const days = [...Array(7)].map((_, i) => ymd(addDays(new Date(), i - 6))), t = today();
@@ -1020,8 +1100,10 @@ function renderHabits() {
   return `<input id="hbNew" class="hb-new" placeholder="+ Новая привычка">
     ${state.habits.length ? `<p class="hint">Сегодня: ${done} из ${state.habits.length} ✓</p>` : ''}
     ${state.habits.map(h => `<div class="hb">
-      <div class="hb-top"><button class="hb-name" data-hbedit="${h.id}">${esc(h.name)}</button><button class="hb-bell" data-hbrem="${h.id}" title="Напоминание">${h.remindAt ? '🔔 ' + h.remindAt : '🔕'}</button><span class="hb-streak" title="Дней подряд">🔥 ${streak(h)}</span><span class="hb-total">всего ${Object.keys(h.checks || {}).length}</span></div>
+      <div class="hb-top"><button class="hb-name" data-hbedit="${h.id}">${esc(h.name)}</button><button class="hb-bell" data-hbrem="${h.id}" title="Напоминание">${h.remindAt ? '🔔 ' + h.remindAt : '🔕'}</button>${(h.goal || 7) < 7 ? `<span class="hb-streak" title="Недель подряд с выполненной целью">🔥 ${weekStreak(h)} нед.</span>` : `<span class="hb-streak" title="Дней подряд">🔥 ${streak(h)}</span>`}</div>
+      <div class="hb-sub"><button class="hb-goal" data-hbgoal="${h.id}">🎯 ${(h.goal || 7) === 7 ? 'каждый день' : (h.goal) + ' р. в неделю'}</button><span class="${weekCount(h, new Date()) >= (h.goal || 7) ? 'ok' : ''}">на этой неделе ${weekCount(h, new Date())}/${h.goal || 7}${weekCount(h, new Date()) >= (h.goal || 7) ? ' ✓' : ''}</span><span class="hb-total">всего ${Object.keys(h.checks || {}).length}</span><button class="hb-hist" data-hbhist="${h.id}">${hbOpen.has(h.id) ? '▾' : '▸'} История</button></div>
       <div class="hb-week">${days.map(d => `<button class="hb-d ${(h.checks || {})[d] ? 'on' : ''} ${d === t ? 'now' : ''}" data-hb="${h.id}" data-d="${d}"><small>${WD[parse(d).getDay()]}</small><b>${(h.checks || {})[d] ? '✓' : parse(d).getDate()}</b></button>`).join('')}</div>
+      ${hbOpen.has(h.id) ? heatmap(h) : ''}
     </div>`).join('') || '<div class="empty">Добавьте первую привычку выше 👆<br>Отмечайте её каждый день и копите серию 🔥</div>'}
     ${state.habits.length ? '<p class="hint">Нажмите на название, чтобы переименовать или удалить.</p>' : ''}`;
 }
@@ -1038,6 +1120,15 @@ document.addEventListener('click', e => {
     h.remindAt = m ? `${pad(+m[1])}:${m[2]}` : ''; touch();
     if (h.remindAt && !pushOn()) toast('Чтобы напоминания приходили, включите уведомления в Настройках');
   }
+  const hg = e.target.closest('[data-hbgoal]');
+  if (hg) {
+    const h = state.habits.find(h => h.id === hg.dataset.hbgoal);
+    const v = prompt('Сколько раз в неделю? (1–7, 7 = каждый день)', h.goal || 7); if (v === null) return;
+    const n = Math.round(+v); if (!(n >= 1 && n <= 7)) return alert('Напишите число от 1 до 7');
+    h.goal = n; touch();
+  }
+  const hh = e.target.closest('[data-hbhist]');
+  if (hh) { const id = hh.dataset.hbhist; hbOpen.has(id) ? hbOpen.delete(id) : hbOpen.add(id); renderExtra(); }
   const ed = e.target.closest('[data-hbedit]');
   if (ed) {
     const h = state.habits.find(h => h.id === ed.dataset.hbedit);
@@ -1082,6 +1173,8 @@ function renderSettings() {
   return `<div class="set">
     <h3 class="sh">Тема</h3>
     <div class="seg big">${[['auto', '🌗 Как в системе'], ['light', '☀️ Светлая'], ['dark', '🌙 Тёмная']].map(([v, n]) => `<button data-tmode="${v}" class="${theme.mode === v ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <h3 class="sh">Язык</h3>
+    <div class="seg big">${[['ru', 'Русский'], ['kk', 'Қазақша'], ['en', 'English']].map(([v, n]) => `<button data-lang="${v}" class="${LANG === v ? 'on' : ''}"><span data-nt>${n}</span></button>`).join('')}</div>
     <h3 class="sh">Цвет</h3>
     <div class="sw">${ACCENTS.map(c => `<button data-acc="${c}" class="${theme.accent === c ? 'on' : ''}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div>
     ${renderSyncSettings()}
@@ -1093,6 +1186,8 @@ function renderSettings() {
 }
 document.addEventListener('click', e => {
   const tm = e.target.closest('[data-tmode]'), ac = e.target.closest('[data-acc]');
+  const lg = e.target.closest('[data-lang]');
+  if (lg) { try { localStorage.setItem('kunim.lang', lg.dataset.lang); } catch (er) {} location.reload(); return; }
   if (tm || ac) {
     if (tm) theme.mode = tm.dataset.tmode; if (ac) theme.accent = ac.dataset.acc;
     try { localStorage.setItem(TKEY, JSON.stringify(theme)); } catch (er) {}
@@ -1188,12 +1283,81 @@ document.addEventListener('click', e => {
   if (dl) { const tp = state.templates.find(v => v.id === dl.dataset.tpldel); if (tp && confirm(`Удалить шаблон «${tp.name}»?`)) { state.dead[tp.id] = Date.now(); state.templates = state.templates.filter(v => v !== tp); touch(); } }
 });
 
+// ---------- smart filters ----------
+const F_WHEN = [['', 'Любая дата'], ['today', 'Сегодня и просрочено'], ['tomorrow', 'Завтра'], ['week', 'Ближайшие 7 дней'], ['overdue', 'Просрочено'], ['nodate', 'Без даты'], ['dated', 'С датой']];
+const F_PRIO = [['', 'Любой приоритет'], ['1', 'Высокий'], ['2', 'Средний'], ['3', 'Низкий'], ['0', 'Без приоритета']];
+function fMatch(f, x) {
+  if (x.done) return false;
+  if (f.prio !== '' && f.prio != null && String(x.prio || 0) !== String(f.prio)) return false;
+  const t = today(), tm = ymd(addDays(new Date(), 1)), w = ymd(addDays(new Date(), 6));
+  if (f.when === 'today' && !(x.date && x.date <= t)) return false;
+  if (f.when === 'tomorrow' && x.date !== tm) return false;
+  if (f.when === 'week' && !(x.date && x.date <= w)) return false;
+  if (f.when === 'overdue' && !(x.date && x.date < t)) return false;
+  if (f.when === 'nodate' && x.date) return false;
+  if (f.when === 'dated' && !x.date) return false;
+  if (f.listId && x.listId !== f.listId) return false;
+  if (f.tag && !(x.tags || []).includes(f.tag.replace(/^#/, '').trim().toLowerCase())) return false;
+  return true;
+}
+function fDesc(f) { return [F_PRIO.find(p => p[0] === String(f.prio || ''))?.[1], F_WHEN.find(p => p[0] === (f.when || ''))?.[1], f.listId ? list(f.listId).name : '', f.tag ? '#' + f.tag : ''].filter(v => v && !v.startsWith('Любо')).join(' · ') || 'все задачи'; }
+function renderFilters() {
+  return `<div class="set"><h3 class="sh">Мои фильтры</h3>
+    ${state.filters.map(f => `<div class="plan-row"><span class="t"><b data-nt>${esc(f.name)}</b><br><small class="muted">${esc(fDesc(f))}</small></span><button class="btn sm" data-view="filter:${f.id}">Открыть</button><button class="x" data-fdel="${f.id}" title="Удалить">✕</button></div>`).join('') || '<p class="hint">Пока нет фильтров.</p>'}
+    <h3 class="sh">Новый фильтр</h3>
+    <div class="fform">
+      <input id="fName" placeholder="Название, напр. 💼 Важное по работе">
+      <select id="fPrio">${F_PRIO.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>
+      <select id="fWhen">${F_WHEN.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>
+      <select id="fList"><option value="">Любой список</option>${state.lists.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select>
+      <input id="fTag" placeholder="Тег (необязательно), напр. работа">
+      <button class="btn primary" id="fCreate">Создать фильтр</button>
+    </div></div>`;
+}
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.id === 'fCreate') {
+    const f = { id: uid(), name: $('#fName').value.trim(), prio: $('#fPrio').value, when: $('#fWhen').value, listId: $('#fList').value, tag: $('#fTag').value.trim().replace(/^#/, '').toLowerCase(), created: Date.now() };
+    if (!f.name) return alert('Напишите название фильтра');
+    state.filters.push(f); view = 'filter:' + f.id; touch();
+  }
+  const fd = t.closest('[data-fdel]');
+  if (fd) { const f = state.filters.find(v => v.id === fd.dataset.fdel); if (f && confirm(`Удалить фильтр «${f.name}»?`)) { state.dead[f.id] = Date.now(); state.filters = state.filters.filter(v => v !== f); touch(); } }
+  if (t.id === 'moveTomorrow') {
+    const td = today(), tm = ymd(addDays(new Date(), 1)), moved = state.tasks.filter(x => !x.done && x.date && x.date <= td), prev = moved.map(x => [x, x.date]);
+    moved.forEach(x => x.date = tm); touch();
+    undoToast(`Перенесено на завтра: ${moved.length}`, () => { prev.forEach(([x, d]) => x.date = d); touch(); });
+  }
+});
+
+// ---------- trash ----------
+function renderTrash() {
+  const items = state.trash.slice().sort((a, b) => b.deletedAt - a.deletedAt);
+  const ago = ms => { const d = Math.floor((Date.now() - ms) / 864e5); return d === 0 ? 'сегодня' : d === 1 ? 'вчера' : `${d} ${plural(d, 'день', 'дня', 'дней')} назад`; };
+  return `${items.length ? `<div class="p-btns" style="justify-content:space-between;align-items:center;margin-bottom:10px"><span class="hint" style="margin:0">Удалённые задачи хранятся 30 дней</span><button class="btn danger sm" id="trashEmpty">Очистить корзину</button></div>` : ''}
+    <div class="group">${items.map(it => `<div class="task trash-row"><span class="t" data-nt>${esc(it.task.title)}</span><span class="meta">удалено ${ago(it.deletedAt)}</span><button class="btn sm" data-restore="${it.id}">↩ Вернуть</button><button class="x" data-purge="${it.id}" title="Удалить навсегда">✕</button></div>`).join('')}</div>
+    ${items.length ? '' : '<div class="empty">Корзина пуста 🗑<br>Удалённые задачи попадают сюда на 30 дней</div>'}`;
+}
+document.addEventListener('click', e => {
+  const t = e.target;
+  const rs = t.closest('[data-restore]'); if (rs) { restoreTask(rs.dataset.restore); toast('↩ Задача возвращена'); return; }
+  const pg = t.closest('[data-purge]'); if (pg) { state.dead[pg.dataset.purge] = Date.now(); state.trash = state.trash.filter(v => v.id !== pg.dataset.purge); touch(); return; }
+  if (t.id === 'trashEmpty' && confirm('Удалить всё из корзины навсегда?')) { state.trash.forEach(v => state.dead[v.id] = Date.now()); state.trash = []; touch(); }
+});
+// purge trash older than 30 days; seed example filters once
+(() => {
+  const old = Date.now() - 30 * 864e5, gone = state.trash.filter(v => v.deletedAt < old);
+  if (gone.length) { gone.forEach(v => state.dead[v.id] = Date.now()); state.trash = state.trash.filter(v => v.deletedAt >= old); save(); }
+  try { if (!localStorage.getItem('kunim.fseed')) { localStorage.setItem('kunim.fseed', '1');
+    if (!state.filters.length) { state.filters.push({ id: 'f-high', updated: 1, name: '🔥 Высокий приоритет', prio: '1', when: '', listId: '', tag: '' }, { id: 'f-nodate', updated: 1, name: '📭 Без даты', prio: '', when: 'nodate', listId: '', tag: '' }); save(); } } } catch (e) {}
+})();
+
 function renderExtra() {
   const box = $('#extra');
   const on = EXTRA.includes(view) && !query;
   box.hidden = !on; if (!on) return;
   if (document.activeElement && ['pTask', 'pLen', 'sUrl', 'sAnon', 'sKey'].includes(document.activeElement.id)) return;
-  box.innerHTML = view === 'countdown' ? renderCountdown() : view === 'matrix' ? renderMatrix() : view === 'focus' ? renderFocus() : view === 'stats' ? renderStats() : view === 'settings' ? renderSettings() : renderHabits();
+  box.innerHTML = view === 'trash' ? renderTrash() : view === 'filters' ? renderFilters() : view === 'countdown' ? renderCountdown() : view === 'matrix' ? renderMatrix() : view === 'focus' ? renderFocus() : view === 'stats' ? renderStats() : view === 'settings' ? renderSettings() : renderHabits();
 }
 
 // ---------- swipe on task rows (phone) ----------

@@ -113,6 +113,14 @@ function taskRow(x) {
 }
 
 function renderTasks() {
+  if (view.startsWith('list:') && !query) {
+    const l = list(view.slice(5));
+    const seg = `<div class="seg lseg"><button data-lmode="list" class="${l.board ? '' : 'on'}">☰ Список</button><button data-lmode="board" class="${l.board ? 'on' : ''}">▦ Доска</button></div>`;
+    if (l.board) { $('#tasks').innerHTML = seg + renderBoard(l.id); bindBoardDots(); return; }
+    const items = visible().sort(cmp);
+    $('#tasks').innerHTML = seg + (items.length ? `<div class="group">${items.map(taskRow).join('')}</div>` : `<div class="empty">Здесь пока пусто 🎉<br>Добавьте задачу выше</div>`);
+    return;
+  }
   const items = visible().sort(cmp);
   let html = '';
   if (view === 'today' || view === 'week' || view === 'tomorrow' || query || view === 'all' || (view === 'calendar' && calMode === 'list')) {
@@ -148,6 +156,71 @@ function renderTasks() {
   $('#tasks').innerHTML = items.length ? html : (view === 'today' && !query ? html : '') + `<div class="empty">Здесь пока пусто 🎉<br>Добавьте задачу выше</div>`;
 }
 let showDone = false, planOpen = false;
+// ---------- kanban board (per list) ----------
+const KCOLS = [['todo', 'Нужно сделать', '#8a91a0'], ['doing', 'В работе', '#4772fa'], ['done', 'Готово', '#30a46c']];
+const kStatus = x => x.done ? 'done' : x.status === 'doing' ? 'doing' : 'todo';
+function kCard(x) {
+  const t = today(), st = kStatus(x), pc = { 1: '#e5484d', 2: '#f5a524', 3: '#4772fa' }[x.prio] || 'transparent';
+  const dt = x.date ? `<span class="${x.date < t && !x.done ? 'od' : x.date === t ? 'td' : ''}">${dateLabel(x.date)}${x.time ? ' ' + x.time : ''}</span>` : '';
+  const sd = x.subs.filter(s => s.done).length;
+  const subs = x.subs.length ? `<span>☰ ${sd}/${x.subs.length}</span><span class="kbar"><b style="width:${sd / x.subs.length * 100}%"></b></span>` : '';
+  const tags = (x.tags || []).slice(0, 2).map(g => `<span class="tag">#${esc(g)}</span>`).join('');
+  const rep = x.repeat ? `<span>↻ ${esc(repeatLabel(x.repeat))}</span>` : '';
+  const btn = st === 'todo' ? `<button class="kmv" data-kmove="${x.id}" data-to="doing">В работу →</button>`
+    : st === 'doing' ? `<button class="kmv back" data-kmove="${x.id}" data-to="todo" title="Вернуть">←</button><button class="kmv" data-kmove="${x.id}" data-to="done">Готово ✓</button>`
+    : `<button class="kmv back" data-kmove="${x.id}" data-to="doing" title="Вернуть в работу">↩</button>`;
+  return `<div class="kcard ${x.done ? 'done' : ''} ${x.id === selId ? 'sel' : ''}" draggable="true" data-card="${x.id}" style="--p:${pc}"><div class="kt">${esc(x.title)}</div><div class="km">${dt}${rep}${subs}${tags}${btn}</div></div>`;
+}
+function renderBoard(lid) {
+  const all = state.tasks.filter(x => x.listId === lid);
+  const cols = { todo: [], doing: [], done: [] };
+  for (const x of all) cols[kStatus(x)].push(x);
+  cols.todo.sort(cmp); cols.doing.sort(cmp); cols.done.sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const doneShown = cols.done.slice(0, 15);
+  return `<div class="board">${KCOLS.map(([k, n, c]) => `<div class="kcol" data-kcol="${k}">
+      <h3><i style="background:${c}"></i>${n} <span class="n">${cols[k].length}</span>${k === 'doing' && cols.doing.length > 3 ? '<span class="wip" title="Лучше держать в работе не больше 3 задач">⚠ много</span>' : ''}</h3>
+      ${(k === 'done' ? doneShown : cols[k]).map(kCard).join('')}
+      ${k === 'done' && cols.done.length > 15 ? `<div class="hint" style="margin:4px">и ещё ${cols.done.length - 15} в «Выполнено»</div>` : ''}
+      <button class="kadd" data-kadd="${k}">+ Добавить карточку</button></div>`).join('')}</div>
+    <div class="kdots">${KCOLS.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>
+    <p class="hint">${window.innerWidth < 800 ? 'Листайте колонки пальцем влево-вправо. ' : 'Карточки можно перетаскивать мышкой. '}Нажмите на карточку, чтобы открыть задачу.</p>`;
+}
+function bindBoardDots() {
+  const b = document.querySelector('.board'); if (!b) return;
+  b.addEventListener('scroll', () => { const i = Math.round(b.scrollLeft / (b.scrollWidth / 3)); document.querySelectorAll('.kdots i').forEach((d, k) => d.classList.toggle('on', k === i)); }, { passive: true });
+}
+function kMove(id, to) {
+  const x = task(id); if (!x) return;
+  const from = kStatus(x); if (from === to) return;
+  if (to === 'done') { x.status = 'doing'; toggle(id); return; }
+  if (from === 'done') { x.done = false; x.doneAt = null; }
+  x.status = to; touch();
+}
+document.addEventListener('click', e => {
+  const t = e.target;
+  const lm = t.closest('[data-lmode]');
+  if (lm && view.startsWith('list:')) { const l = list(view.slice(5)); l.board = lm.dataset.lmode === 'board'; touch(); return; }
+  const mv = t.closest('[data-kmove]');
+  if (mv) { kMove(mv.dataset.kmove, mv.dataset.to); return; }
+  const ad = t.closest('[data-kadd]');
+  if (ad) {
+    const title = prompt('Новая карточка'); if (!title || !title.trim()) return;
+    const before = new Set(state.tasks.map(x => x.id));
+    addTask(title.trim());
+    const x = state.tasks.find(v => !before.has(v.id)); if (!x) return;
+    if (ad.dataset.kadd === 'doing') { x.status = 'doing'; touch(); }
+    if (ad.dataset.kadd === 'done') toggle(x.id);
+    return;
+  }
+  const card = t.closest('[data-card]');
+  if (card) { selId = card.dataset.card; render(); }
+});
+document.addEventListener('dragstart', e => { const c = e.target.closest && e.target.closest('[data-card]'); if (c) { e.dataTransfer.setData('text/kunim-card', c.dataset.card); c.classList.add('dragging'); } });
+document.addEventListener('dragend', e => { const c = e.target.closest && e.target.closest('[data-card]'); if (c) c.classList.remove('dragging'); });
+document.addEventListener('dragover', e => { const col = e.target.closest && e.target.closest('[data-kcol]'); if (col && e.dataTransfer.types.includes('text/kunim-card')) { e.preventDefault(); col.classList.add('drop'); } });
+document.addEventListener('dragleave', e => { const col = e.target.closest && e.target.closest('[data-kcol]'); if (col && !col.contains(e.relatedTarget)) col.classList.remove('drop'); });
+document.addEventListener('drop', e => { const col = e.target.closest && e.target.closest('[data-kcol]'); if (!col) return; const id = e.dataTransfer.getData('text/kunim-card'); if (!id) return; e.preventDefault(); col.classList.remove('drop'); kMove(id, col.dataset.kcol); });
+
 function rank(k) { return k === 'Просрочено' ? 0 : /^\d/.test(k) ? 1 : k === 'Без даты' ? 2 : 3; }
 
 const CAL_MODES = [['month', 'Месяц'], ['week', 'Неделя'], ['3day', '3 дня'], ['day', 'День'], ['list', 'Список']];

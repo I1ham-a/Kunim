@@ -278,3 +278,29 @@ header h1{margin:0;font-size:20px;flex:1}
 .cd-big{font-size:44px;font-weight:700;line-height:1.1;margin-top:6px}
 .cd-small{font-size:13px;opacity:.9}.cd-date{font-size:11px;opacity:.75;margin-top:6px}
 .cd-banner{background:color-mix(in srgb,var(--accent) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);border-radius:12px;padding:8px 12px;margin-bottom:10px;font-size:14px;cursor:pointer}
+
+/* ---- kanban ---- */
+.lseg{max-width:280px;margin-bottom:12px}
+.board{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -24px;padding:0 24px 6px;-webkit-overflow-scrolling:touch}
+.kcol{flex:0 0 84%;scroll-snap-align:center;background:color-mix(in srgb,var(--hover) 80%,var(--bg));border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:160px}
+.kcol.drop{box-shadow:inset 0 0 0 2px var(--accent)}
+@media(min-width:800px){.kcol{flex:1 1 0;min-width:0}.board{overflow:visible;margin:0;padding:0}.kdots{display:none}}
+.kcol h3{margin:2px 4px 4px;font-size:14px;display:flex;align-items:center;gap:8px}
+.kcol h3 .n{color:var(--muted);font-weight:400}.kcol h3 i{width:10px;height:10px;border-radius:50%}
+.wip{margin-left:auto;font-size:11px;color:#f5a524;font-weight:600}
+.kcard{background:var(--panel);border-radius:10px;padding:10px 12px;box-shadow:0 1px 3px #0001;border-left:3px solid var(--p);cursor:pointer}
+.kcard.sel{outline:2px solid var(--accent)}
+.kcard.dragging{opacity:.5}
+.kt{font-size:14px;font-weight:500;word-break:break-word}
+.kcard.done .kt{text-decoration:line-through;color:var(--muted)}
+.km{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
+.km .od{color:var(--danger)}.km .td{color:var(--accent)}
+.kbar{height:4px;background:var(--hover);border-radius:2px;flex:1;min-width:30px;max-width:90px;overflow:hidden}.kbar b{display:block;height:100%;background:#30a46c}
+.kmv{font-size:12px;color:var(--accent);border:1px solid var(--line);border-radius:8px;padding:3px 9px;white-space:nowrap}
+.kmv:first-of-type{margin-left:auto}
+.kmv.back{color:var(--muted);padding:3px 7px}
+.kadd{font-size:13px;color:var(--muted);text-align:left;padding:8px 6px;border-radius:8px}
+.kadd:hover{background:var(--panel)}
+.kdots{display:flex;justify-content:center;gap:6px;margin-top:8px}.kdots i{width:6px;height:6px;border-radius:50%;background:var(--line)}.kdots i.on{background:var(--accent)}
+@media(max-width:720px){.board{margin:0 -14px;padding:0 14px 6px}}
+@media(min-width:800px){.kdots{display:none}}

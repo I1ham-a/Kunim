@@ -257,3 +257,24 @@ header h1{margin:0;font-size:20px;flex:1}
  .cal-top b{font-size:16px}
  .tl-hint{display:none}
 }
+
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{font-size:12px;padding:5px 10px;border:1px solid var(--line);border-radius:14px;color:var(--muted)}
+.chips button.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);font-weight:600}
+.chips.wd{margin-top:6px}.chips.wd button{flex:1;padding:6px 0;text-align:center;min-width:36px}
+.every{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:14px}
+.every input{width:70px}
+.row label small{color:var(--muted);font-weight:400}
+.plan-bar{gap:14px}
+.tpl .plan-row{flex-wrap:wrap}.tpl .plan-row .t{flex:1 1 60%;white-space:normal}
+.muted{color:var(--muted)}
+.tpl-new{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
+.tpl-new textarea{resize:vertical}
+.cd-add{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.cd-add input#cdName{flex:1;min-width:180px}
+.cd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.cd{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 60%,#ff4f7b));color:#fff;border-radius:16px;padding:14px;cursor:pointer;text-align:center;box-shadow:0 4px 14px #0002}
+.cd.past{background:var(--panel);color:var(--muted);border:1px solid var(--line);box-shadow:none}
+.cd-name{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cd-big{font-size:44px;font-weight:700;line-height:1.1;margin-top:6px}
+.cd-small{font-size:13px;opacity:.9}.cd-date{font-size:11px;opacity:.75;margin-top:6px}
+.cd-banner{background:color-mix(in srgb,var(--accent) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);border-radius:12px;padding:8px 12px;margin-bottom:10px;font-size:14px;cursor:pointer}
